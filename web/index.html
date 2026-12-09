@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CLMM Range Alert</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --bg: var(--tg-theme-bg-color, #fff);
+    --bg2: var(--tg-theme-secondary-bg-color, #f2f2f6);
+    --fg: var(--tg-theme-text-color, #111);
+    --hint: var(--tg-theme-hint-color, #8a8a8e);
+    --link: var(--tg-theme-link-color, #2481cc);
+    --btn: var(--tg-theme-button-color, #2481cc);
+    --btn-fg: var(--tg-theme-button-text-color, #fff);
+    --card: var(--tg-theme-section-bg-color, var(--bg));
+    --sep: var(--tg-theme-section-separator-color, rgba(128,128,128,.2));
+    --green: #2fa84f; --amber: #d99a06; --red: #e0453a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 12px 12px 32px; background: var(--bg2); color: var(--fg);
+    font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  h2 { font-size: 13px; font-weight: 500; text-transform: uppercase; letter-spacing: .04em; color: var(--hint); margin: 18px 4px 6px; }
+  .card { background: var(--card); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .pair { font-weight: 600; font-size: 16px; }
+  .meta { color: var(--hint); font-size: 13px; }
+  .chip { margin-left: auto; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
+  .chip.in { color: var(--green); background: color-mix(in srgb, var(--green) 14%, transparent); }
+  .chip.near { color: var(--amber); background: color-mix(in srgb, var(--amber) 16%, transparent); }
+  .chip.out { color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); }
+  .price { margin: 8px 0 4px; font-variant-numeric: tabular-nums; }
+  .bar { position: relative; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--hint) 22%, transparent); margin: 10px 0 4px; }
+  .bar .fill { position: absolute; inset: 0; border-radius: 4px; background: color-mix(in srgb, var(--green) 35%, transparent); }
+  .bar .dot { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--fg); border: 2px solid var(--card); }
+  .ends { display: flex; justify-content: space-between; font-size: 12px; color: var(--hint); font-variant-numeric: tabular-nums; }
+  .actions { display: flex; gap: 14px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--sep); font-size: 14px; }
+  .actions a, .actions button { color: var(--link); background: none; border: 0; padding: 0; font: inherit; cursor: pointer; text-decoration: none; }
+  .actions .danger { color: var(--red); margin-left: auto; }
+  form { display: grid; gap: 8px; }
+  input, select { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--sep); background: var(--bg); color: var(--fg); font: inherit; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  button.primary { padding: 11px; border: 0; border-radius: 10px; background: var(--btn); color: var(--btn-fg); font: inherit; font-weight: 600; }
+  button.primary:disabled { opacity: .55; }
+  .empty, .error { text-align: center; color: var(--hint); padding: 18px 8px; }
+  .error { color: var(--red); }
+  .or { text-align: center; color: var(--hint); font-size: 12px; }
+</style>
+</head>
+<body>
+  <h2>Watching</h2>
+  <div id="list"><div class="empty">Loading…</div></div>
+
+  <h2>Add a position</h2>
+  <div class="card">
+    <form id="add">
+      <input name="link" placeholder="Paste a Uniswap position link" autocomplete="off">
+      <div class="or">or</div>
+      <div class="two">
+        <select name="chain" id="chain"></select>
+        <select name="version">
+          <option value="">v3 or v4</option><option value="3">v3</option><option value="4">v4</option>
+        </select>
+      </div>
+      <input name="tokenId" placeholder="Token id, e.g. 1234567" inputmode="numeric" autocomplete="off">
+      <button class="primary" type="submit">Watch</button>
+      <div id="addError" class="error" hidden></div>
+    </form>
+  </div>
+  <p class="meta" style="margin:12px 4px">Prices are checked every minute; alerts arrive as messages from the bot. Read-only: no wallet needed.</p>
+
+<script>
+const tg = window.Telegram.WebApp;
+tg.ready();
+tg.expand();
+
+const api = (name, input = {}) => new Promise((resolve, reject) =>
+  tg.Serverless.call(name, input, (err, res) => (err ? reject(err) : resolve(res))));
+
+const LABEL = { in: 'In range', near: 'Near edge', out_below: 'Out of range', out_above: 'Out of range', closed: 'Closed' };
+const CHIP = { in: 'in', near: 'near', out_below: 'out', out_above: 'out', closed: 'out' };
+
+function fmt(x) {
+  if (x == null || !isFinite(x)) return '–';
+  const a = Math.abs(x);
+  if (a >= 1e15 || (a > 0 && a < 1e-12)) return x.toExponential(3);
+  if (a >= 1000) return x.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  return String(Number(x.toPrecision(5)));
+}
+
+// Build DOM with textContent only: token symbols come from chain and are untrusted.
+function el(tag, props = {}, ...kids) {
+  const n = document.createElement(tag);
+  Object.assign(n, props);
+  for (const k of kids) n.append(k);
+  return n;
+}
+
+function card(p) {
+  const status = el('span', { className: 'chip ' + CHIP[p.status], textContent: LABEL[p.status] || p.status });
+  const head = el('div', { className: 'row' }, el('span', { className: 'pair', textContent: p.pair }), status);
+  const meta = el('div', { className: 'meta', textContent: `${p.chain} · v${p.version} · ${(p.fee / 10000).toFixed(2)}% · #${p.tokenId}` });
+  const price = el('div', { className: 'price', textContent: p.price == null ? 'Waiting for the next check…' : `1 ${p.base} = ${fmt(p.price)} ${p.quote}` });
+  const bar = el('div', { className: 'bar' }, el('div', { className: 'fill' }));
+  if (p.bar != null) {
+    const outside = p.status === 'out_below' || p.status === 'out_above';
+    bar.append(el('div', { className: 'dot', style: `left:${(p.bar * 100).toFixed(1)}%;${outside ? 'background:var(--red)' : ''}` }));
+  }
+  const ends = el('div', { className: 'ends' }, el('span', { textContent: fmt(p.lower) }), el('span', { textContent: fmt(p.upper) }));
+
+  const nearBtn = el('button', { textContent: p.nearPct ? `Warn at ${p.nearPct}%` : 'Edge warning off' });
+  // inline editor: window.prompt is blocked in some Telegram clients
+  nearBtn.onclick = () => {
+    const input = el('input', { type: 'number', min: 0, max: 50, step: 0.5, value: p.nearPct, style: 'width:80px;padding:4px 8px' });
+    const save = el('button', { textContent: 'Save' });
+    save.onclick = () => api('setNear', { id: p.id, pct: Number(input.value) }).then(load, (e) => tg.showAlert(e.message));
+    nearBtn.replaceWith(el('span', { className: 'row' }, el('span', { className: 'meta', textContent: 'Warn at %' }), input, save));
+    input.focus();
+  };
+  const rm = el('button', { className: 'danger', textContent: 'Remove' });
+  rm.onclick = () => tg.showConfirm(`Stop watching ${p.pair} #${p.tokenId}?`, (ok) => ok && api('removePosition', { id: p.id }).then(load, (e) => tg.showAlert(e.message)));
+  const link = el('a', { href: p.link, textContent: 'Open', onclick: (ev) => { ev.preventDefault(); tg.openLink(p.link); } });
+
+  return el('div', { className: 'card' }, head, meta, price, bar, ends, el('div', { className: 'actions' }, link, nearBtn, rm));
+}
+
+let chainsLoaded = false;
+async function load() {
+  const list = document.getElementById('list');
+  try {
+    const { positions, chains } = await api('positions');
+    if (!chainsLoaded) {
+      document.getElementById('chain').replaceChildren(...chains.map((c) => el('option', { value: c.key, textContent: c.name })));
+      chainsLoaded = true;
+    }
+    list.replaceChildren(...(positions.length ? positions.map(card) : [el('div', { className: 'card empty', textContent: 'Nothing yet. Add your first position below.' })]));
+  } catch (e) {
+    list.replaceChildren(el('div', { className: 'card error', textContent: e.message || 'Could not load positions.' }));
+  }
+}
+
+document.getElementById('add').onsubmit = async (ev) => {
+  ev.preventDefault();
+  const f = ev.target;
+  const btn = f.querySelector('button');
+  const errBox = document.getElementById('addError');
+  errBox.hidden = true;
+  const link = f.link.value.trim();
+  const input = link ? { link } : { chain: f.chain.value, version: f.version.value || null, tokenId: f.tokenId.value.trim() };
+  btn.disabled = true;
+  btn.textContent = 'Reading the chain…';
+  try {
+    await api('addPosition', input);
+    f.reset();
+    tg.HapticFeedback?.notificationOccurred('success');
+    await load();
+  } catch (e) {
+    errBox.textContent = e.message || 'Failed';
+    errBox.hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Watch';
+  }
+};
+
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{
+  // The Mini App (plain HTML, no build step) is served from web/.
+  "static": {
+    "source": "web"
+  },
+  // Check every watched pool once a minute (cron is UTC, 5 fields).
+  "schedules": {
+    "check": { "task": "check", "cron": "* * * * *" }
+  },
+  "$schema": "./node_modules/@tgcloud/cli/schema/tgcloud.json"
+}

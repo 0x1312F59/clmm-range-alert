@@ -1,0 +1,17 @@
+{
+  "name": "clmm-range-alert",
+  "private": true,
+  "devDependencies": {
+    "@tgcloud/cli": "^0.3.0"
+  },
+  "scripts": {
+    "deploy": "tgcloud push",
+    "status": "tgcloud status",
+    "migrate": "tgcloud migrate",
+    "test": "node --test tests/*.test.mjs",
+    "live": "node tests/live.mjs"
+  },
+  "type": "module",
+  "description": "Telegram Serverless bot that alerts when Uniswap v3/v4 LP positions leave their price range",
+  "license": "MIT"
+}
