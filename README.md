@@ -5,6 +5,12 @@ A Telegram bot that watches Uniswap v3 and v4 liquidity positions and messages y
 [Telegram Serverless](https://core.telegram.org/bots/serverless/): no server, no database to host,
 no npm packages at runtime.
 
+> **Status: not yet run on Telegram Serverless.** Access to the platform is behind a waitlist,
+> and this project is waiting for it. What is tested so far: the chain reads (v3/v4 positions and
+> pool ticks on Ethereum and Robinhood Chain, against real positions through public RPCs) and the
+> unit tests below. The handlers, the scheduled task, the endpoints and the database code follow
+> the SDK reference shipped with `@tgcloud/cli` 0.3.0 but have not been deployed yet.
+
 Chains: **Ethereum** and **Robinhood Chain** (v3 + v4 on both). Read-only: the bot never asks for a
 wallet, a signature or a key. Positions are public on-chain data, looked up by NFT token id.
 
